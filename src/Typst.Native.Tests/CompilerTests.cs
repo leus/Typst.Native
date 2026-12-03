@@ -99,6 +99,74 @@ public class CompilerTests : IDisposable
     }
 
     [Fact]
+    public void Compile_Utf8EncodedSimpleMarkup_Succeeds()
+    {
+        using var result = _compiler.Compile("Hello, *world*!"u8);
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.PageCount > 0);
+    }
+
+    [Fact]
+    public void Compile_Utf8EncodedSimpleMarkup_ProducesPdf()
+    {
+        using var result = _compiler.Compile("= Title\n\nSome body text."u8);
+
+        Assert.True(result.IsSuccess);
+
+        byte[] pdf = result.ToPdf();
+        Assert.NotNull(pdf);
+        Assert.True(pdf.Length > 0);
+
+        // PDF files start with "%PDF"
+        Assert.Equal((byte)'%', pdf[0]);
+        Assert.Equal((byte)'P', pdf[1]);
+        Assert.Equal((byte)'D', pdf[2]);
+        Assert.Equal((byte)'F', pdf[3]);
+    }
+
+    [Fact]
+    public void Compile_Utf8EncodedSimpleMarkup_ProducesSvg()
+    {
+        using var result = _compiler.Compile("Hello from SVG!"u8);
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.PageCount >= 1);
+
+        string svg = result.GetSvgPage(0);
+        Assert.Contains("<svg", svg);
+    }
+
+    [Fact]
+    public void Compile_Utf8EncodedSimpleMarkup_ProduceHtml()
+    {
+        using var result = _compiler.Compile("Hello from HTML!"u8);
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.PageCount >= 1);
+
+        string html = result.ToHtml();
+        Assert.Contains("<html", html);
+    }
+
+    [Fact]
+    public void RenderPng_Utf8EncodedSimpleMarkup_ProducesPngBytes()
+    {
+        using var result = _compiler.Compile("Hello from PNG!"u8);
+
+        Assert.True(result.IsSuccess);
+
+        byte[] png = result.RenderPng(0);
+        Assert.True(png.Length > 8);
+
+        // PNG files start with the magic bytes 0x89 "PNG"
+        Assert.Equal(0x89, png[0]);
+        Assert.Equal((byte)'P', png[1]);
+        Assert.Equal((byte)'N', png[2]);
+        Assert.Equal((byte)'G', png[3]);
+    }
+    
+    [Fact]
     public void RenderPng_PageOutOfRange_Throws()
     {
         using var result = _compiler.Compile("test");
@@ -157,7 +225,7 @@ public class CompilerTests : IDisposable
     [Fact]
     public void Compile_NullSource_ThrowsArgumentNull()
     {
-        Assert.Throws<ArgumentNullException>(() => _compiler.Compile(null!));
+        Assert.Throws<ArgumentNullException>(() => _compiler.Compile((string)null!));
     }
 
     [Fact]

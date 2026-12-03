@@ -276,11 +276,86 @@ public sealed class TypstCompiler : IDisposable
         return CompileCore(source, virtualPath);
     }
 
-    private unsafe TypstCompileResult CompileCore(string source, string? virtualPath)
+    /// <summary>
+    /// Compiles a Typst source string and returns the result.
+    /// </summary>
+    /// <param name="source">The UTF8 encoded Typst markup source code.</param>
+    /// <returns>
+    /// A <see cref="TypstCompileResult"/> that indicates success or failure.
+    /// Dispose it after extracting the outputs you need.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown if <paramref name="source"/> is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="TypstException">
+    /// Thrown if the compilation call itself fails (not the same as a
+    /// compilation error in the Typst source, which is reported via
+    /// <see cref="TypstCompileResult.Diagnostics"/>).
+    /// </exception>
+    public TypstCompileResult Compile(ReadOnlySpan<byte> source)
+    {
+        if (source.IsEmpty)
+            throw new ArgumentException("Source must not be empty", nameof(source));
+        
+        return CompileCore(source, virtualPath: null);
+    }
+
+    /// <summary>
+    /// Compiles a Typst source string as though it were the file at
+    /// <paramref name="virtualPath"/>, so that relative paths inside it
+    /// resolve from that location.
+    /// </summary>
+    /// <param name="source">The UTF8 encoded Typst markup source code.</param>
+    /// <param name="virtualPath">
+    /// Where the source sits relative to the root set by
+    /// <see cref="SetRoot"/>: <c>"sub/main.typ"</c> and <c>"/sub/main.typ"</c>
+    /// are equivalent, and both slash styles are accepted as separators. The
+    /// file need not exist on disk; the text passed here is what gets
+    /// compiled, and it shadows any real or virtual file of the same path.
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// Typst resolves a relative path against the directory of the file doing
+    /// the referencing. The single-argument <see cref="Compile(string)"/>
+    /// overload has no location to resolve against, so it behaves as though
+    /// the source sat directly at the root, and any leading <c>../</c> in it
+    /// escapes the root and fails. Give the source a location here and
+    /// <c>../</c> works exactly as it does for the <c>typst</c> command line
+    /// tool.
+    /// </para>
+    /// </remarks>
+    /// <returns>
+    /// A <see cref="TypstCompileResult"/> that indicates success or failure.
+    /// Dispose it after extracting the outputs you need.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown if <paramref name="source"/> or <paramref name="virtualPath"/>
+    /// is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown if <paramref name="virtualPath"/> is empty, is whitespace, names
+    /// the root itself, or points outside the root.
+    /// </exception>
+    public TypstCompileResult Compile(ReadOnlySpan<byte> source, string virtualPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(virtualPath);
+        if (source.IsEmpty)
+            throw new ArgumentException("Source must not be empty", nameof(source));
+        
+        return CompileCore(source, virtualPath);
+    }
+
+    private TypstCompileResult CompileCore(string source, string? virtualPath)
     {
         ThrowIfDisposed();
-
-        byte[] sourceBytes = Encoding.UTF8.GetBytes(source);
+        
+        return CompileCore(Encoding.UTF8.GetBytes(source), virtualPath);
+    }
+    
+    
+    private unsafe TypstCompileResult CompileCore(ReadOnlySpan<byte> sourceBytes, string? virtualPath)
+    {
+        ThrowIfDisposed();
 
         IntPtr resultPtr;
         int rc;
