@@ -227,6 +227,12 @@ public class CompilerTests : IDisposable
     {
         Assert.Throws<ArgumentNullException>(() => _compiler.Compile((string)null!));
     }
+    
+    [Fact]
+    public void Compile_EmptySource_ThrowsArgument()
+    {
+        Assert.Throws<ArgumentException>(() => _compiler.Compile([]));
+    }
 
     [Fact]
     public void CompileFile_MissingFile_ThrowsFileNotFound()
