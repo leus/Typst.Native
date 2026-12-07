@@ -1,3 +1,5 @@
+using System.Text;
+using System.Xml;
 using Xunit;
 
 namespace Typst.Native.Tests;
@@ -70,6 +72,67 @@ public class CompilerTests : IDisposable
     }
 
     [Fact]
+    public void Compile_SimpleMarkup_ProduceSla()
+    {
+        using var result = _compiler.Compile("Hello from SLA!");
+        
+        Assert.True(result.IsSuccess);
+        int pageCount = result.PageCount;
+        Assert.True(pageCount >= 1);
+
+        string sla = result.ToSla();
+        XmlDocument slaDoc = new();
+        slaDoc.LoadXml(sla);
+        
+        Assert.NotNull(slaDoc.FirstChild);
+        Assert.Equal(XmlNodeType.XmlDeclaration, slaDoc.FirstChild.NodeType);
+        
+        XmlElement? root = slaDoc.DocumentElement;
+        Assert.NotNull(root);
+        Assert.Equal("SCRIBUSUTF8NEW", root.Name);
+        Assert.True(root.HasChildNodes);
+        
+        XmlNode? documentNode = root.SelectSingleNode("DOCUMENT");        
+        Assert.NotNull(documentNode);
+        
+        XmlAttribute? pagesAttribute = documentNode.Attributes?["ANZPAGES"];
+        Assert.NotNull(pagesAttribute);
+        Assert.Equal(pageCount, int.Parse(pagesAttribute.Value));
+    }
+    
+    [Fact]
+    public void Compile_SimpleMarkup_WriteProducedSlaToStream()
+    {
+        using var result = _compiler.Compile("Hello from SLA!");
+        
+        Assert.True(result.IsSuccess);
+        int pageCount = result.PageCount;
+        Assert.True(pageCount >= 1);
+
+        MemoryStream ms = new();
+        result.WriteSlaTo(ms);
+        string sla = Encoding.UTF8.GetString(ms.ToArray());
+        
+        XmlDocument slaDoc = new();
+        slaDoc.LoadXml(sla);
+        
+        Assert.NotNull(slaDoc.FirstChild);
+        Assert.Equal(XmlNodeType.XmlDeclaration, slaDoc.FirstChild.NodeType);
+        
+        XmlElement? root = slaDoc.DocumentElement;
+        Assert.NotNull(root);
+        Assert.Equal("SCRIBUSUTF8NEW", root.Name);
+        Assert.True(root.HasChildNodes);
+        
+        XmlNode? documentNode = root.SelectSingleNode("DOCUMENT");        
+        Assert.NotNull(documentNode);
+        
+        XmlAttribute? pagesAttribute = documentNode.Attributes?["ANZPAGES"];
+        Assert.NotNull(pagesAttribute);
+        Assert.Equal(pageCount, int.Parse(pagesAttribute.Value));
+    }
+    
+    [Fact]
     public void Compile_SimpleMarkup_ProduceHtml()
     {
         using var result = _compiler.Compile("Hello from HTML!");
@@ -78,6 +141,21 @@ public class CompilerTests : IDisposable
         Assert.True(result.PageCount >= 1);
 
         string html = result.ToHtml();
+        Assert.Contains("<html", html);
+    }
+    
+    [Fact]
+    public void Compile_SimpleMarkup_WriteProducedHtmlToStream()
+    {
+        using var result = _compiler.Compile("Hello from HTML!");
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.PageCount >= 1);
+
+        MemoryStream ms = new();
+        result.WriteHtmlTo(ms);
+        
+        string html = Encoding.UTF8.GetString(ms.ToArray());
         Assert.Contains("<html", html);
     }
 
