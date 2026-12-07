@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Typst.Native.Interop;
 
@@ -30,7 +31,7 @@ public sealed class TypstCompileResult : IDisposable
         get
         {
             ThrowIfDisposed();
-            return NativeMethods.typst_result_is_success(_handle!.DangerousGetHandle()) == 1;
+            return IsSuccessResult();
         }
     }
 
@@ -43,7 +44,7 @@ public sealed class TypstCompileResult : IDisposable
         get
         {
             ThrowIfDisposed();
-            return NativeMethods.typst_result_page_count(_handle!.DangerousGetHandle());
+            return GetPageCount();
         }
     }
 
@@ -54,22 +55,15 @@ public sealed class TypstCompileResult : IDisposable
     /// <exception cref="TypstException">
     /// Thrown if the compilation failed or the PDF could not be retrieved.
     /// </exception>
-    public unsafe byte[] ToPdf()
+    public byte[] ToPdf()
     {
         ThrowIfDisposed();
         EnsureSuccess();
 
-        byte* data;
-        int len;
-        int rc = NativeMethods.typst_result_get_pdf(
-            _handle!.DangerousGetHandle(), out data, out len);
-
-        ThrowOnError(rc, "Failed to retrieve PDF output");
+        TypstResultData pdfData = GetPdfData();
 
         // Copy the data out so the caller owns it independently.
-        var pdf = new byte[len];
-        new ReadOnlySpan<byte>(data, len).CopyTo(pdf);
-        return pdf;
+        return [.. pdfData.AsSpan()];
     }
 
     /// <summary>
@@ -79,20 +73,15 @@ public sealed class TypstCompileResult : IDisposable
     /// <exception cref="TypstException">
     /// Thrown if the compilation failed or the PDF could not be retrieved.
     /// </exception>
-    public unsafe void WritePdfTo(Stream stream)
+    public void WritePdfTo(Stream stream)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ThrowIfDisposed();
         EnsureSuccess();
 
-        byte* data;
-        int len;
-        int rc = NativeMethods.typst_result_get_pdf(
-            _handle!.DangerousGetHandle(), out data, out len);
+        TypstResultData pdfData = GetPdfData();
 
-        ThrowOnError(rc, "Failed to retrieve PDF output");
-
-        stream.Write(new ReadOnlySpan<byte>(data, len));
+        stream.Write(pdfData.AsSpan());
     }
 
     /// <summary>
@@ -103,22 +92,14 @@ public sealed class TypstCompileResult : IDisposable
     /// <exception cref="ArgumentOutOfRangeException">
     /// Thrown if <paramref name="pageIndex"/> is out of range.
     /// </exception>
-    public unsafe string GetSvgPage(int pageIndex)
+    public string GetSvgPage(int pageIndex)
     {
         ThrowIfDisposed();
         EnsureSuccess();
 
-        if (pageIndex < 0 || pageIndex >= PageCount)
-            throw new ArgumentOutOfRangeException(nameof(pageIndex));
+        TypstResultData svgData = GetSvgPageData(pageIndex);
 
-        byte* data;
-        int len;
-        int rc = NativeMethods.typst_result_get_svg_page(
-            _handle!.DangerousGetHandle(), pageIndex, out data, out len);
-
-        ThrowOnError(rc, $"Failed to retrieve SVG for page {pageIndex}");
-
-        return Encoding.UTF8.GetString(data, len);
+        return Encoding.UTF8.GetString(svgData.AsSpan());
     }
 
     /// <summary>
@@ -137,36 +118,13 @@ public sealed class TypstCompileResult : IDisposable
     /// <exception cref="TypstException">
     /// Thrown if the compilation failed or PNG encoding failed.
     /// </exception>
-    public unsafe byte[] RenderPng(int pageIndex, float pixelsPerPoint = 2.0f)
+    public byte[] RenderPng(int pageIndex, float pixelsPerPoint = 2.0f)
     {
-        ThrowIfDisposed();
-        EnsureSuccess();
-
-        if (pageIndex < 0 || pageIndex >= PageCount)
-            throw new ArgumentOutOfRangeException(nameof(pageIndex));
-        if (!float.IsFinite(pixelsPerPoint) || pixelsPerPoint <= 0f)
-            throw new ArgumentOutOfRangeException(
-                nameof(pixelsPerPoint), "Scale must be a positive finite number.");
-
-        int rc = NativeMethods.typst_result_render_png(
-            _handle!.DangerousGetHandle(), pageIndex, pixelsPerPoint, out IntPtr buffer);
-
-        ThrowOnError(rc, $"Failed to render PNG for page {pageIndex}");
-
-        try
-        {
-            rc = NativeMethods.typst_buffer_get_data(buffer, out byte* data, out int len);
-            ThrowOnError(rc, "Failed to read PNG buffer");
-
-            // Copy the data out so the caller owns it independently.
-            var png = new byte[len];
-            new ReadOnlySpan<byte>(data, len).CopyTo(png);
-            return png;
-        }
-        finally
-        {
-            NativeMethods.typst_buffer_free(buffer);
-        }
+        return RenderPngCore<object?, byte[]>(
+            pageIndex,
+            pixelsPerPoint,
+            state: null,
+            static (span, _) => [.. span]);
     }
 
     /// <summary>
@@ -184,8 +142,16 @@ public sealed class TypstCompileResult : IDisposable
     {
         ArgumentNullException.ThrowIfNull(stream);
 
-        byte[] png = RenderPng(pageIndex, pixelsPerPoint);
-        stream.Write(png, 0, png.Length);
+        RenderPngCore(
+            pageIndex,
+            pixelsPerPoint,
+            state: stream,
+            static (span, s) =>
+            {
+                s.Write(span);
+                
+                return default(ValueTuple);
+            });
     }
 
     /// <summary>
@@ -195,19 +161,14 @@ public sealed class TypstCompileResult : IDisposable
     /// <exception cref="TypstException">
     /// Thrown if the compilation failed or the SLA could not be retrieved.
     /// </exception>
-    public unsafe string ToSla()
+    public string ToSla()
     {
         ThrowIfDisposed();
         EnsureSuccess();
 
-        byte* data;
-        int len;
-        int rc = NativeMethods.typst_result_get_sla(
-            _handle!.DangerousGetHandle(), out data, out len);
+        TypstResultData slaData = GetSlaData();
 
-        ThrowOnError(rc, "Failed to retrieve SLA output");
-
-        return Encoding.UTF8.GetString(data, len);
+        return Encoding.UTF8.GetString(slaData.AsSpan());
     }
 
     /// <summary>
@@ -217,20 +178,15 @@ public sealed class TypstCompileResult : IDisposable
     /// <exception cref="TypstException">
     /// Thrown if the compilation failed or the SLA could not be retrieved.
     /// </exception>
-    public unsafe void WriteSlaTo(Stream stream)
+    public void WriteSlaTo(Stream stream)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ThrowIfDisposed();
         EnsureSuccess();
 
-        byte* data;
-        int len;
-        int rc = NativeMethods.typst_result_get_sla(
-            _handle!.DangerousGetHandle(), out data, out len);
+        TypstResultData slaData = GetSlaData();
 
-        ThrowOnError(rc, "Failed to retrieve SLA output");
-
-        stream.Write(new ReadOnlySpan<byte>(data, len));
+        stream.Write(slaData.AsSpan());
     }
 
     /// <summary>
@@ -240,19 +196,14 @@ public sealed class TypstCompileResult : IDisposable
     /// <exception cref="TypstException">
     /// Thrown if the compilation failed or the HTML could not be retrieved.
     /// </exception>
-    public unsafe string ToHtml()
+    public string ToHtml()
     {
         ThrowIfDisposed();
         EnsureSuccess();
 
-        byte* data;
-        int len;
-        int rc = NativeMethods.typst_result_get_html(
-            _handle!.DangerousGetHandle(), out data, out len);
+        TypstResultData htmlData = GetHtmlData();
 
-        ThrowOnError(rc, "Failed to retrieve HTML output");
-
-        return Encoding.UTF8.GetString(data, len);
+        return Encoding.UTF8.GetString(htmlData.AsSpan());
     }
 
     /// <summary>
@@ -262,20 +213,15 @@ public sealed class TypstCompileResult : IDisposable
     /// <exception cref="TypstException">
     /// Thrown if the compilation failed or the HTML could not be retrieved.
     /// </exception>
-    public unsafe void WriteHtmlTo(Stream stream)
+    public void WriteHtmlTo(Stream stream)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ThrowIfDisposed();
         EnsureSuccess();
 
-        byte* data;
-        int len;
-        int rc = NativeMethods.typst_result_get_html(
-            _handle!.DangerousGetHandle(), out data, out len);
+        TypstResultData htmlData = GetHtmlData();
 
-        ThrowOnError(rc, "Failed to retrieve HTML output");
-
-        stream.Write(new ReadOnlySpan<byte>(data, len));
+        stream.Write(htmlData.AsSpan());
     }
 
     /// <summary>
@@ -310,6 +256,7 @@ public sealed class TypstCompileResult : IDisposable
                     DiagnosticSeverity.Error,
                     $"Failed to read diagnostic {i} (error code {rc})",
                     -1, -1);
+
                 continue;
             }
 
@@ -355,7 +302,7 @@ public sealed class TypstCompileResult : IDisposable
 
     private void EnsureSuccess()
     {
-        if (!IsSuccess)
+        if (!IsSuccessResult())
             throw new TypstException(
                 "Compilation failed. Check Diagnostics for details.",
                 NativeMethods.TYPST_ERR_COMPILE_FAILED);
@@ -365,5 +312,107 @@ public sealed class TypstCompileResult : IDisposable
     {
         if (rc != NativeMethods.TYPST_OK)
             throw new TypstException($"{context} (native error code {rc}).", rc);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool IsSuccessResult() =>
+        NativeMethods.typst_result_is_success(_handle!.DangerousGetHandle()) == 1;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int GetPageCount() =>
+        NativeMethods.typst_result_page_count(_handle!.DangerousGetHandle());
+
+    private unsafe TypstResultData GetPdfData()
+    {
+        int rc = NativeMethods.typst_result_get_pdf(
+            _handle!.DangerousGetHandle(), out byte* data, out int len);
+
+        ThrowOnError(rc, "Failed to retrieve PDF output");
+
+        return new TypstResultData(data, len);
+    }
+
+    private unsafe TypstResultData GetSvgPageData(int pageIndex)
+    {
+        if (pageIndex < 0 || pageIndex >= GetPageCount())
+            throw new ArgumentOutOfRangeException(nameof(pageIndex));
+
+        int rc = NativeMethods.typst_result_get_svg_page(
+            _handle!.DangerousGetHandle(), pageIndex, out byte* data, out int len);
+
+        ThrowOnError(rc, $"Failed to retrieve SVG for page {pageIndex}");
+
+        return new TypstResultData(data, len);
+    }
+
+    private IntPtr RenderPngToBuffer(int pageIndex, float pixelsPerPoint)
+    {
+        if (pageIndex < 0 || pageIndex >= GetPageCount())
+            throw new ArgumentOutOfRangeException(nameof(pageIndex));
+
+        if (!float.IsFinite(pixelsPerPoint) || pixelsPerPoint <= 0f)
+            throw new ArgumentOutOfRangeException(
+                nameof(pixelsPerPoint), "Scale must be a positive finite number.");
+
+        int rc = NativeMethods.typst_result_render_png(
+            _handle!.DangerousGetHandle(), pageIndex, pixelsPerPoint, out IntPtr buffer);
+
+        ThrowOnError(rc, $"Failed to render PNG for page {pageIndex}");
+
+        return buffer;
+    }
+
+    private unsafe TypstResultData GetPngBufferData(IntPtr buffer)
+    {
+        int rc = NativeMethods.typst_buffer_get_data(buffer, out byte* data, out int len);
+        ThrowOnError(rc, "Failed to read PNG buffer");
+
+        return new TypstResultData(data, len);
+    }
+
+    private unsafe TypstResultData GetSlaData()
+    {
+        int rc = NativeMethods.typst_result_get_sla(
+            _handle!.DangerousGetHandle(), out byte* data, out int len);
+
+        ThrowOnError(rc, "Failed to retrieve SLA output");
+
+        return new TypstResultData(data, len);
+    }
+
+    private unsafe TypstResultData GetHtmlData()
+    {
+        int rc = NativeMethods.typst_result_get_html(
+            _handle!.DangerousGetHandle(), out byte* data, out int len);
+
+        ThrowOnError(rc, "Failed to retrieve HTML output");
+
+        return new TypstResultData(data, len);
+    }
+
+    private TResult RenderPngCore<TState, TResult>(int pageIndex, float pixelsPerPoint, TState state,
+        SpanFunc<TState, TResult> func)
+    {
+        ThrowIfDisposed();
+        EnsureSuccess();
+
+        IntPtr buffer = RenderPngToBuffer(pageIndex, pixelsPerPoint);
+        try
+        {
+            TypstResultData pngData = GetPngBufferData(buffer);
+
+            return func(pngData.AsSpan(), state);
+        }
+        finally
+        {
+            NativeMethods.typst_buffer_free(buffer);
+        }
+    }
+
+    private delegate TResult SpanFunc<in TState, out TResult>(ReadOnlySpan<byte> span, TState state);
+
+    private readonly unsafe struct TypstResultData(byte* data, int length)
+    {
+        public ReadOnlySpan<byte> AsSpan() => new(data, length);
     }
 }
