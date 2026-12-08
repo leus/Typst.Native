@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Typst.Native.Interop;
@@ -85,6 +86,24 @@ public sealed class TypstCompileResult : IDisposable
     }
 
     /// <summary>
+    /// Gets the compiled output as a PDF and writes it to a buffer writer.
+    /// </summary>
+    /// <param name="writer">The buffer writer to write the PDF to.</param>
+    /// <exception cref="TypstException">
+    /// Thrown if the compilation failed or the PDF could not be retrieved.
+    /// </exception>
+    public void WritePdfTo(IBufferWriter<byte> writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ThrowIfDisposed();
+        EnsureSuccess();
+
+        TypstResultData pdfData = GetPdfData();
+        
+        writer.Write(pdfData.AsSpan());
+    }
+
+    /// <summary>
     /// Gets the SVG output for a specific page.
     /// </summary>
     /// <param name="pageIndex">The 0-based page index.</param>
@@ -100,6 +119,30 @@ public sealed class TypstCompileResult : IDisposable
         TypstResultData svgData = GetSvgPageData(pageIndex);
 
         return Encoding.UTF8.GetString(svgData.AsSpan());
+    }
+    
+    /// <summary>
+    /// Gets the SVG output for a specific page and writes it to a buffer writer.
+    /// </summary>
+    /// <param name="writer">The buffer writer to write the SVG data to.</param>
+    /// <param name="pageIndex">The 0-based page index.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown if <paramref name="pageIndex"/> is out of range.
+    /// </exception>
+    public void WriteSvgPageTo(IBufferWriter<char> writer, int pageIndex)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ThrowIfDisposed();
+        EnsureSuccess();
+
+        TypstResultData svgData = GetSvgPageData(pageIndex);
+
+        ReadOnlySpan<byte> svgSpan = svgData.AsSpan();
+        int count = Encoding.UTF8.GetCharCount(svgSpan);
+        Span<char> buffer = writer.GetSpan(count);
+        
+        int written = Encoding.UTF8.GetChars(svgSpan, buffer);
+        writer.Advance(written);
     }
 
     /// <summary>
@@ -153,6 +196,33 @@ public sealed class TypstCompileResult : IDisposable
                 return default(ValueTuple);
             });
     }
+    
+    /// <summary>
+    /// Renders a page to PNG and writes it to a buffer writer.
+    /// </summary>
+    /// <param name="writer">The buffer writer to write the PNG to.</param>
+    /// <param name="pageIndex">The 0-based page index.</param>
+    /// <param name="pixelsPerPoint">
+    /// The resolution as pixels per typographic point (2.0 ≈ 144 DPI).
+    /// </param>
+    /// <exception cref="TypstException">
+    /// Thrown if the compilation failed or PNG encoding failed.
+    /// </exception>
+    public void WritePngTo(IBufferWriter<byte> writer, int pageIndex, float pixelsPerPoint = 2.0f)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+
+        RenderPngCore(
+            pageIndex,
+            pixelsPerPoint,
+            state: writer,
+            static (span, w) =>
+            {
+                w.Write(span);
+                
+                return default(ValueTuple);
+            });
+    }
 
     /// <summary>
     /// Gets the compiled output as a Scribus SLA (XML) string.
@@ -188,6 +258,24 @@ public sealed class TypstCompileResult : IDisposable
 
         stream.Write(slaData.AsSpan());
     }
+    
+    /// <summary>
+    /// Gets the compiled output as a Scribus SLA and writes it to a buffer writer.
+    /// </summary>
+    /// <param name="writer">The buffer writer to write the SLA to.</param>
+    /// <exception cref="TypstException">
+    /// Thrown if the compilation failed or the SLA could not be retrieved.
+    /// </exception>
+    public void WriteSlaTo(IBufferWriter<byte> writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ThrowIfDisposed();
+        EnsureSuccess();
+
+        TypstResultData slaData = GetSlaData();
+
+        writer.Write(slaData.AsSpan());
+    }
 
     /// <summary>
     /// Gets the compiled output as an HTML string.
@@ -222,6 +310,24 @@ public sealed class TypstCompileResult : IDisposable
         TypstResultData htmlData = GetHtmlData();
 
         stream.Write(htmlData.AsSpan());
+    }
+    
+    /// <summary>
+    /// Gets the compiled output as an HTML and writes it to a buffer writer.
+    /// </summary>
+    /// <param name="writer">The buffer writer to write the HTML to.</param>
+    /// <exception cref="TypstException">
+    /// Thrown if the compilation failed or the HTML could not be retrieved.
+    /// </exception>
+    public void WriteHtmlTo(IBufferWriter<byte> writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ThrowIfDisposed();
+        EnsureSuccess();
+
+        TypstResultData htmlData = GetHtmlData();
+
+        writer.Write(htmlData.AsSpan());
     }
 
     /// <summary>
