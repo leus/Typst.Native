@@ -16,6 +16,7 @@ public sealed class TypstCompileResult : IDisposable
 {
     private SafeResultHandle? _handle;
     private bool _disposed;
+    private TypstDiagnostic[]? _diagnostics;
 
     internal TypstCompileResult(SafeResultHandle handle)
     {
@@ -285,14 +286,20 @@ public sealed class TypstCompileResult : IDisposable
     public unsafe IReadOnlyList<TypstDiagnostic> GetDiagnostics()
     {
         ThrowIfDisposed();
+        
+        if (_diagnostics != null)
+            return _diagnostics;
 
         int count = NativeMethods.typst_result_diagnostic_count(
             _handle!.DangerousGetHandle());
 
         if (count == 0)
-            return Array.Empty<TypstDiagnostic>();
+        {
+            _diagnostics = Array.Empty<TypstDiagnostic>();
+            return _diagnostics;
+        }
 
-        var diagnostics = new TypstDiagnostic[count];
+        _diagnostics = new TypstDiagnostic[count];
         for (int i = 0; i < count; i++)
         {
             int rc = NativeMethods.typst_result_get_diagnostic(
@@ -306,7 +313,7 @@ public sealed class TypstCompileResult : IDisposable
 
             if (rc != NativeMethods.TYPST_OK)
             {
-                diagnostics[i] = new TypstDiagnostic(
+                _diagnostics[i] = new TypstDiagnostic(
                     DiagnosticSeverity.Error,
                     $"Failed to read diagnostic {i} (error code {rc})",
                     -1, -1);
@@ -317,11 +324,11 @@ public sealed class TypstCompileResult : IDisposable
                 ? Encoding.UTF8.GetString(message, messageLen)
                 : string.Empty;
 
-            diagnostics[i] = new TypstDiagnostic(
+            _diagnostics[i] = new TypstDiagnostic(
                 (DiagnosticSeverity)severity, msg, line, column);
         }
 
-        return diagnostics;
+        return _diagnostics;
     }
 
     /// <summary>
