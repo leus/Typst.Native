@@ -212,4 +212,15 @@ public class CompilerTests : IDisposable
         Assert.Throws<ArgumentNullException>(
             () => _compiler.AddFontPath(null!));
     }
+
+    [Fact]
+    public void Compile_SuccessWithWarnings_HasDiagnosticInfo()
+    {
+        using var result = _compiler.Compile("#set text(font: \"No Such Family At All\")\nhello\n");
+        
+        Assert.True(result.IsSuccess);
+        Assert.True(result.Diagnostics.Count > 0);
+        Assert.Equal(DiagnosticSeverity.Warning, result.Diagnostics[0].Severity);
+        Assert.Contains("unknown font family:", result.Diagnostics[0].Message);
+    }
 }

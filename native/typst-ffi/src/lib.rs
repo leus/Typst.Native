@@ -57,6 +57,8 @@ enum CompileResultKind {
         page_count: i32,
         /// The compiled document, kept alive for on-demand PNG rendering.
         document: PagedDocument,
+        /// Warnings produced by `typst`.
+        warnings: Vec<TypstDiagnosticEntry>,
     },
     Failure {
         diagnostics: Vec<TypstDiagnosticEntry>,
@@ -68,6 +70,46 @@ struct TypstDiagnosticEntry {
     message: String,
     line: i64,
     column: i64,
+}
+
+impl TypstDiagnosticEntry {
+    unsafe fn write_outputs(
+        &self,
+        severity: *mut i32,
+        message: *mut *const u8,
+        message_len: *mut i32,
+        line: *mut i64,
+        column: *mut i64,
+    ) {
+        if !severity.is_null() {
+            *severity = self.severity;
+        }
+        if !message.is_null() && !message_len.is_null() {
+            *message = self.message.as_ptr();
+            *message_len = self.message.len() as i32;
+        }
+        if !line.is_null() {
+            *line = self.line;
+        }
+        if !column.is_null() {
+            *column = self.column;
+        }
+    }
+}
+
+fn convert_diagnostics(diagnostics: &[typst::diag::SourceDiagnostic]) -> Vec<TypstDiagnosticEntry> {
+    diagnostics
+        .iter()
+        .map(|d| TypstDiagnosticEntry {
+            severity: match d.severity {
+                typst::diag::Severity::Error => 0,
+                typst::diag::Severity::Warning => 1,
+            },
+            message: d.message.to_string(),
+            line: 0,
+            column: 0,
+        })
+        .collect()
 }
 
 /// A buffer returned to the caller that must be freed with `typst_buffer_free`.
@@ -386,7 +428,7 @@ fn compile_inner(
         compiler.files.clone(),
     );
 
-    let Warned { output, warnings: _ } =
+    let Warned { output, warnings } =
         typst::compile::<PagedDocument>(&world);
 
     match output {
@@ -395,18 +437,7 @@ fn compile_inner(
             let pdf = match typst_pdf::pdf(&document, &PdfOptions::default()) {
                 Ok(bytes) => bytes,
                 Err(errors) => {
-                    let diagnostics = errors
-                        .iter()
-                        .map(|d| TypstDiagnosticEntry {
-                            severity: match d.severity {
-                                Severity::Error => 0,
-                                Severity::Warning => 1,
-                            },
-                            message: d.message.to_string(),
-                            line: 0,
-                            column: 0,
-                        })
-                        .collect();
+                    let diagnostics = convert_diagnostics(&errors);
                     return TypstCompileResult {
                         kind: CompileResultKind::Failure { diagnostics },
                     };
@@ -429,18 +460,7 @@ fn compile_inner(
                     match typst_html::html(&html_document, &HtmlOptions::default()) {
                         Ok(strs) => strs,
                         Err(errors) => {
-                            let diagnostics = errors
-                                .iter()
-                                .map(|d| TypstDiagnosticEntry {
-                                    severity: match d.severity {
-                                        Severity::Error => 0,
-                                        Severity::Warning => 1,
-                                    },
-                                    message: d.message.to_string(),
-                                    line: 0,
-                                    column: 0,
-                                })
-                                .collect();
+                            let diagnostics = convert_diagnostics(&errors);
                             return TypstCompileResult {
                                 kind: CompileResultKind::Failure { diagnostics },
                             };
@@ -448,18 +468,7 @@ fn compile_inner(
                     }
                 }
                 Warned { output: Err(errors), .. } => {
-                    let diagnostics = errors
-                        .iter()
-                        .map(|d| TypstDiagnosticEntry {
-                            severity: match d.severity {
-                                Severity::Error => 0,
-                                Severity::Warning => 1,
-                            },
-                            message: d.message.to_string(),
-                            line: 0,
-                            column: 0,
-                        })
-                        .collect();
+                    let diagnostics = convert_diagnostics(&errors);
                     return TypstCompileResult {
                         kind: CompileResultKind::Failure { diagnostics },
                     };
@@ -467,6 +476,8 @@ fn compile_inner(
             };
 
             let page_count = document.pages().len() as i32;
+
+            let success_warnings = convert_diagnostics(&warnings);
 
             TypstCompileResult {
                 kind: CompileResultKind::Success {
@@ -476,6 +487,7 @@ fn compile_inner(
                     html,
                     page_count,
                     document,
+                    warnings: success_warnings,
                 },
             }
         }
@@ -762,7 +774,7 @@ pub unsafe extern "C" fn typst_result_diagnostic_count(
         return 0;
     }
     match &(*result).kind {
-        CompileResultKind::Success { .. } => 0,
+        CompileResultKind::Success { warnings, .. } => warnings.len() as i32,
         CompileResultKind::Failure { diagnostics } => diagnostics.len() as i32,
     }
 }
@@ -787,29 +799,15 @@ pub unsafe extern "C" fn typst_result_get_diagnostic(
     if result.is_null() {
         return TYPST_ERR_NULL_POINTER;
     }
-    match &(*result).kind {
-        CompileResultKind::Failure { diagnostics } => {
-            if index < 0 || index as usize >= diagnostics.len() {
-                return TYPST_ERR_PAGE_OUT_OF_RANGE;
-            }
-            let diag = &diagnostics[index as usize];
-            if !severity.is_null() {
-                *severity = diag.severity;
-            }
-            if !message.is_null() && !message_len.is_null() {
-                *message = diag.message.as_ptr();
-                *message_len = diag.message.len() as i32;
-            }
-            if !line.is_null() {
-                *line = diag.line;
-            }
-            if !column.is_null() {
-                *column = diag.column;
-            }
-            TYPST_OK
-        }
-        CompileResultKind::Success { .. } => TYPST_ERR_COMPILE_FAILED,
+    let diagnostics = match &(*result).kind {
+        CompileResultKind::Failure { diagnostics } => diagnostics,
+        CompileResultKind::Success { warnings, .. } => warnings,
+    };
+    if index < 0 || index as usize >= diagnostics.len() {
+        return TYPST_ERR_PAGE_OUT_OF_RANGE;
     }
+    diagnostics[index as usize].write_outputs(severity, message, message_len, line, column);
+    TYPST_OK
 }
 
 // ===========================================================================
